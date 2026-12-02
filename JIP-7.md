@@ -59,7 +59,11 @@ an input of the verifier, not how they are encoded or where the verifier gets th
 ## Partial tree
 
 A partial tree is a part of the state trie that contains the root of the state trie and, for every
-other node in it, the node's parent. Each node of a partial tree has one of four tags:
+other node in it, the node's parent.
+Compact proof and key values to be proven allows rebuilding such partial tree, proving the compact
+proof is done by checking such process will result in the expected root hash. And the partial tree
+covers all accesses done on the state.
+In the compact proof, each node of the corresponding partial tree has one of four tags:
 
 | Tag | Name | Meaning | The proof ships |
 |---|---|---|---|
@@ -74,8 +78,8 @@ rebuilding it from the entries under it.
 Together with the entries, a partial tree proves that:
 
 - every entry is in the state: its key is present and holds its value;
-- the key of every `R` is present and holds its value, or a value with the shipped hash;
 - a key under a `K` is absent from the state unless it is the key of an entry;
+- the key of every `R` is present and holds its value, or a value with the shipped hash;
 - a key under an `R` is absent from the state unless it is the key of the `R`.
 
 It proves nothing about a key under an `H`.
@@ -87,23 +91,27 @@ and the data section:
 
 ```
 proof      = version tags_len tags data
-version    = 0x00
-tags_len   = the number of octets of tags, as a GP natural number
+version    = 0x01
+tags_len   = the number of tags, as LE encoded u32
 tags       = subtree, then zero bits up to the next octet boundary
-subtree    = B subtree subtree | H | K | R
-data       = for each H and R, in tag order, its item
+subtree    = B subtree subtree | H | K | R encoded on two bits.
+hashes_len = the number of hashes, as LE encoded u32
+hashes     = for each H, in tag order, its item
+raws       = for each R, in tag order, its item
 H item     = the 32-octet hash of the node
 R item     = key_suffix form_octet form_data
 key_suffix = the last 248 - d bits of the key, d being the depth of the R, preceded by zero bits
              up to a whole number of octets
 ```
 
-The `version` octet identifies the encoding defined here, version 0. Later revisions of this
+The `version` octet identifies the encoding defined here, version 1. Later revisions of this
 document may define further versions.
 
-The `tags_len` field holds the number of octets of the `tags` section, in the GP's general natural
-number serialization. With it, the verifier finds the start of the `data` section without reading
+The `tags_len` field holds the number of tags in `tags` section as Lesser Endian 32 byte value.
+With it, the verifier finds the `hashes_len` section without reading
 the tags first.
+
+The `hashes_len` is similar but with 32 byte hash instead of 2bit packed tag.
 
 The `tags` section lists the nodes of the partial tree in pre-order: a `B` is followed by the tags
 of its left subtree and then those of its right subtree. This order is called tag order, and the
@@ -124,7 +132,7 @@ Tags are packed from the most significant bits of each octet down. The first tag
 The `tags` section starts with one subtree open. Each `H`, `K` or `R` closes one, while each `B`
 closes one and opens two more. The section ends when none remain open.
 
-The `data` section holds one item for each `H` and each `R`, in tag order. A `B` or a `K` has no
+The `hashes` and `raws` section holds one item for each `H` and each `R`, in tag order. A `B` or a `K` has no
 item. The verifier reads an item when it reads the item's tag, so it reads the tags and the data
 in a single pass.
 
@@ -149,7 +157,7 @@ The form octet says what the form data is:
 These are the two possible contents of a GP leaf node: the value itself when it has at most 32
 octets, the hash of the value otherwise. Form octets from `34` to `255` are invalid.
 
-The `data` section has no length of its own. The size of each item follows from its tag and,
+The `raws` section has no length of its own. The size of each item follows from its tag and,
 for an `R`, the depth of the tag and the form octet. The section ends where the proof ends.
 
 ## Canonical form
@@ -160,8 +168,7 @@ proof.
 
 A verifier must reject a proof of version 0 if any of the following holds:
 
-1. The octets of `tags_len` are not the GP's serialization of the number of octets that the tags
-   take, padding included.
+1. A `R` cannot contains the key of one of the proven entries.
 2. A padding bit of the `tags` section is set.
 3. A `B` is at depth 248 or deeper.
 4. A `B` has two `H` children, or two `K` children.
@@ -169,8 +176,9 @@ A verifier must reject a proof of version 0 if any of the following holds:
 6. An `H` that is a left child has bit 7 of octet 0 of its hash set.
 7. A padding bit of a key suffix is set.
 8. A form octet is greater than 33.
-9. The proof is shorter or longer than its version octet, `tags_len`, `tags` section and items
+9. The proof is shorter or longer than its version octet, `tags_len`, `tags`, `hashes_len`, `hashes` section and raws items
    require.
+10.  A `R` must contain at least one entries with a missing value.
 
 Rule 4 rejects branches that the construction rules of
 [Appendix A](#appendix-a-building-a-proof-for-a-query) never produce:
@@ -179,10 +187,18 @@ Rule 4 rejects branches that the construction rules of
   and that child is then not an `H`;
 - two `K`: construction rule 1 makes such a branch a `K` itself.
 
+For rule 5, the empty tree never need encoding, if it is the root, there will be just zero tags in the proof, otherwhise, the
+empty `H` is just `K` with no entries under.
+
+If rule 1, is false then `R` should be a `K` and a missing key in `R` partial key can be obtain by partial tree build from `K`. So rule 1 is necessary for unique proof representation.
+
+If rule 10, is false then the partial key of `R` is not needed and we only need to use a `H`. So rule 10 is necessery for unique proof representation.
+
 These rules give every partial tree exactly one encoding.
 
-The verifier does not check that the partial tree is the smallest one for its keys. A proof may
-open more of the trie than needed, which proves more keys, never fewer.
+The verifier does check that the partial tree is the smallest one for its entry keys.
+However a proof for a given entry set can be use to prove larger entry sets, given a
+key is the key of  an `R`, or a key with its path ending under a `K`.
 
 A verifier may bound the size of the proofs it accepts.
 
@@ -430,3 +446,14 @@ Each proof is shown in hex, followed by its version octet, `tags_len`, tags and 
    `00` | `01` | `80` = 1 tag and 6 padding bits | no items
 
    This proof is the same as in vector 6. The entries and the state root differ.
+
+
+   # Extension to protocol
+
+It is not part of this JIP-7 to define extensions to the protocol, yet some possible extension are mentioned here, so the implementor keep these in mind when designing and implementing the JIP.
+
+   - returning proven keys and values from the server side. Currently we query the compact proof and expect content to be checked to be known, that is not always the use case.
+   - range query. Range could be added to the query pretty easily, yet not in initial scope.
+   - Split proof. Proof are only checked on the client side when complete, so very large proof are quite bad in case of bad actors (we only know it is bad after checking lot of content). It is likely splitting proof should be done by some size limit, and the server returning the last item being served and a full proof for the subset of proven keys up to this last key. For hypothetical range, the server would be also allow to return a splitted range. Server changing the limit is of course subject to a consensus on the expected proof size served (size of proof can vary so likely the extension would like to define a lower and upper bound in the query).
+   - Prove at a given depth. Proof could be started from a known `H` tag, then an extension to protocol will need to provide the partial key `H` is at.
+   - cost opportunity of a sizes call, allowing quick preprocess of memory allocation and management, as well as execution split processing strategy.
