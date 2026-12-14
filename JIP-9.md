@@ -12,6 +12,8 @@ With a common interface a tool is written once and loads any PVM that exports it
 
 - Testing. One runner feeds the PVM test vectors to any PVM, and a fuzzer runs two PVMs side by side
   and reports the first difference in exit reason, gas, registers or memory.
+- Performance testing. One benchmark runs on any PVM. Creating a program and running it are separate
+  calls, so compile time and execution time can be measured apart.
 - Service tooling. Test runners and simulators for service authors are not tied to one PVM or one
   language.
 - Cross-checking. A tool that already implements the host calls can run the same refine or
@@ -106,6 +108,10 @@ Decodes `blob` with the GP's deblob function. On `PVM_OK`, writes the program to
 Returns `PVM_INVALID_PROGRAM` if deblob fails.
 
 Decoding is separate from `pvm_new` so that code which runs many times is decoded once.
+
+A PVM that compiles the whole program ahead of time should do so here and in
+`pvm_program_new_standard`, not in `pvm_new` or the first `pvm_run`. A tool can then time
+compilation and execution separately.
 
 #### `pvm_program_new_standard(blob, len, program)`
 
