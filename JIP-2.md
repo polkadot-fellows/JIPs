@@ -131,7 +131,7 @@ Object with the following members, all Numbers:
 - `"availability_timeout"`: $\mathsf{U}$, the period in timeslots after which reported but
   unavailable work may be replaced.
 - `"max_authorizer_code_size"`: $\mathsf{W}_A$, the maximum size of is-authorized code in octets.
-- `"max_input"`: $\mathsf{W}_B$, the maximum size of the concatenated variable-size blobs,
+- `"max_input"`: $\mathsf{W}_I$, the maximum size of the concatenated variable-size blobs,
   extrinsics and imported segments of a work-package, in octets.
 - `"max_service_code_size"`: $\mathsf{W}_C$, the maximum size of service code in octets.
 - `"max_imports"`: $\mathsf{W}_M$, the maximum number of imports in a work-package.
