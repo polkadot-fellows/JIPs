@@ -7,3 +7,4 @@
 - [JIP-5](./JIP-5.md): **Secret key derivation** - A standard method for deriving a set of validator secret keys from a 32-byte seed.
 - [JIP-6](./JIP-6.md): **Program metadata** - A standard format for the metadata section at the start of PVM code blobs.
 - [JIP-7](./JIP-7.md): **Compact state proofs** - A compact Merkle proof format for the JAM state trie.
+- [JIP-9](./JIP-9.md): **PVM C interface** - A C interface through which tooling runs PVM programs on any PVM that exports it.
