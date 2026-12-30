@@ -1,4 +1,4 @@
-# JIP-7: PVM Ecalli Trace
+# JIP-10: PVM Ecalli Trace
 
 This JIP describes a text format of the PVM execution Input-Output (ecalli) trace data.
 
