@@ -48,16 +48,23 @@ For convenience the following common types are defined:
   - `"header_hash"`: Hash. Header hash of the block that triggered this update.
   - `"slot"`: Number. Slot of the block that triggered this update.
   - `"value"`: Subscription-specific.
+- State Key: A String, containing padded Base64-encoded binary data, as per RFC 4648. The decoded
+  data must be exactly 31 bytes in length: a raw state key, as defined by the state Merklization
+  appendix of the GP.
+- State Proof: A Blob, containing a compact Merkle proof of part of the state of some block. The
+  decoded data is the proof as defined in [JIP-7](./JIP-7.md). The proven keys and their values
+  are not part of it; the values are returned beside it.
 
 ## Error codes
 
 The following error codes are defined:
 
-- 1: Block unavailable. The `"data"` member of the error Object should be the Hash of the block's
-  header.
+- 1: Block unavailable: the server does not know the block, or no longer keeps its state. The
+  `"data"` member of the error Object should be the Hash of the block's header.
 - 2: Work-report unavailable. The `"data"` member of the error Object should be the Hash of the
   work-report.
 - 3: DA segment unavailable.
+- 4: DA bundle unavailable.
 - 0: Other error.
 
 Later revisions of this specification may define further error codes, as such:
@@ -65,6 +72,13 @@ Later revisions of this specification may define further error codes, as such:
 - RPC clients should not assume this list is exhaustive.
 - RPC servers should only use error codes defined here or in the JSON-RPC specification; they
   should not invent additional codes.
+
+## State not yet computed
+
+A method reading the posterior state of a block the server knows but has not finished importing,
+such as the head just returned by `bestBlock`, should wait until that state is available rather
+than return an error. Reads of statistics and service data wait for the block's accumulation;
+`stateRoot` waits for the state root.
 
 ## Chain subscriptions
 
@@ -115,7 +129,6 @@ Object with the following members, all Numbers:
 - `"max_tickets_per_block"`: $\mathsf{K}$, the maximum number of tickets which may be submitted in
   a single extrinsic.
 - `"max_lookup_anchor_age"`: $\mathsf{L}$, the maximum age in timeslots of the lookup anchor.
-- `"tickets_attempts_number"`: $\mathsf{N}$, the number of ticket entries per validator.
 - `"auth_window"`: $\mathsf{O}$, the maximum number of items in the authorizations pool.
 - `"slot_period_sec"`: $\mathsf{P}$, the slot period, in seconds.
 - `"auth_queue_len"`: $\mathsf{Q}$, the number of items in the authorizations queue.
@@ -124,14 +137,11 @@ Object with the following members, all Numbers:
 - `"max_extrinsics"`: $\mathsf{T}$, the maximum number of extrinsics in a work-package.
 - `"availability_timeout"`: $\mathsf{U}$, the period in timeslots after which reported but
   unavailable work may be replaced.
-- `"val_count"`: $\mathsf{V}$, the total number of validators.
 - `"max_authorizer_code_size"`: $\mathsf{W}_A$, the maximum size of is-authorized code in octets.
-- `"max_input"`: $\mathsf{W}_B$, the maximum size of the concatenated variable-size blobs,
+- `"max_input"`: $\mathsf{W}_I$, the maximum size of the concatenated variable-size blobs,
   extrinsics and imported segments of a work-package, in octets.
 - `"max_service_code_size"`: $\mathsf{W}_C$, the maximum size of service code in octets.
-- `"basic_piece_len"`: $\mathsf{W}_E$, the basic size of erasure-coded pieces in octets.
 - `"max_imports"`: $\mathsf{W}_M$, the maximum number of imports in a work-package.
-- `"segment_piece_count"`: $\mathsf{W}_P$, the number of erasure-coded pieces in a segment.
 - `"max_report_elective_data"`: $\mathsf{W}_R$, the maximum total size of all unbounded blobs in a
   work-report, in octets.
 - `"transfer_memo_size"`: $\mathsf{W}_T$, the size of a transfer memo in octets.
@@ -139,11 +149,12 @@ Object with the following members, all Numbers:
 - `"epoch_tail_start"`: $\mathsf{Y}$, the number of slots into an epoch at which ticket-submission
   ends.
 
-All parameters not described are assumed to be their canonical values. Some parameters are
-dependent on other values:
+All parameters not described are assumed to be their canonical values. Some values are not
+parameters but are fixed or derived from the state:
 
 - $\mathsf{W}_G = 4,104$: The size of a (reconstructed) segment is fixed.
-- $\mathsf{W}_P = \frac{\mathsf{W}_G}{\mathsf{W}_E}$: The number of EC pieces in a segment.
+- The number of validators is the size of the validator key set held in state ($|\kappa|$).
+- The erasure-coding piece size and count follow from the number of validators (GP appendix H).
 
 ### `bestBlock()`
 Returns the header hash and slot of the head of the "best" chain.
@@ -178,6 +189,58 @@ Returns the posterior state root of the block with the given header hash.
 1. `header_hash`: Hash.
 #### Result
 Hash: The state root.
+
+### `stateValue(header_hash, key)`
+Returns the value stored under the given raw state key in the posterior state of the block with
+the given header hash. Unlike `serviceValue`, this method takes a full 31-byte state key, so it
+can be used to read chain-level state components as well as any service state whose key the
+client can compute.
+#### Parameters
+1. `header_hash`: Hash: The header hash indicating the block whose posterior state should be used
+   for the query.
+2. `key`: State Key.
+#### Result
+Null if there is no value under the given key, otherwise a Blob containing the value.
+
+### `subscribeStateValue(key, finalized)`
+Subscribe to updates of the value stored under the given raw state key. An update is sent only
+when the value changes.
+#### Parameters
+1. `key`: State Key.
+2. `finalized`: Boolean: True to track the latest finalized block, False to track the head of the
+   "best" chain.
+#### Subscription update `"result"`
+Chain Subscription Update. The `"value"` member is Null when there is no value under the given
+key, otherwise a Blob containing the value.
+
+### `stateValuesWithProof(header_hash, keys, size_limit)`
+Returns the values of the given keys in the posterior state of the block with the given header
+hash, with a State Proof of them. The proof is as defined in [JIP-7](./JIP-7.md); the server
+builds it for the keys as described in its Appendix A, with no ranges.
+
+The reply covers the first keys of `keys`, as many as the size limit allows. The size of a reply is
+the number of octets of the encoded proof plus the lengths of the returned values. The server must
+choose the covered keys so that the size of the reply does not exceed `size_limit`, except that it
+must always cover the first key, even if the reply for it alone exceeds the limit. It may cover
+fewer keys than would fit. The proof and the values are those of the covered keys alone. The
+proof will pass verification with the covered keys as the proven keys: a key with a Blob as an
+entry with that value, and a key with Null as an absent key. The keys not covered have to be
+requested again.
+
+The server rejects the request with the JSON-RPC invalid params error if `keys` is not strictly
+ascending, or if `size_limit` is not a non-negative integer.
+#### Parameters
+1. `header_hash`: Hash: The header hash indicating the block whose posterior state should be used
+   for the query.
+2. `keys`: Array of State Keys: The keys to prove, strictly ascending.
+3. `size_limit`: Number: A non-negative integer: soft limit on the size of the reply, in octets.
+#### Result
+An Object with the following members:
+- `"proof"`: State Proof.
+- `"values"`: Array, each element Blob or Null: One member per covered key, in the order of
+  `keys`: the value under the key, or Null if the key is absent. The array is shorter than `keys`
+  if the reply covers fewer keys: an array of `n` members covers the first `n` keys. The array is
+  empty only if `keys` is.
 
 ### `beefyRoot(header_hash)`
 Returns the BEEFY root of the block with the given header hash.
@@ -270,6 +333,18 @@ Subscribe to updates of the preimage associated with the given service ID and ha
 #### Subscription update `"result"`
 Chain Subscription Update. The `"value"` member is Null if the preimage has not been provided to
 the service, otherwise it is a Blob containing the preimage.
+
+### `servicePreimageLen(header_hash, id, hash)`
+Returns the length of the preimage of the given hash, if it has been provided to the given service
+in the posterior state of the block with the given header hash. 
+#### Parameters
+1. `header_hash`: Hash: The header hash indicating the block whose posterior state should be used
+   for the query.
+2. `id`: Number: The ID of the service.
+3. `hash`: Hash: The hash whose preimage length is being requested.
+#### Result
+Null if the preimage has not been provided to the given service, otherwise a Number giving the
+length of the preimage in octets.
 
 ### `serviceRequest(header_hash, id, hash, len)`
 Returns the preimage request associated with the given service ID and hash/length in the posterior
@@ -443,6 +518,15 @@ root hash.
 #### Result
 Array of Blobs: The requested segments. Each Blob should be 4104 bytes long and the length of the
 Array should match the length of the `indices` Array passed in to the method.
+
+### `fetchWorkPackageBundle(wp_hash)`
+Fetches the bundle of the work-package with the given hash from the DA layer. This is best-effort: it
+depends on the assurers still holding the bundle shards and on the work-package still being known to
+the node as available.
+#### Parameters
+1. `wp_hash`: Hash: Hash of the work-package.
+#### Result
+Blob: The work-package bundle, encoded as per the GP.
 
 ### `syncState()`
 Returns the sync state of the node.
